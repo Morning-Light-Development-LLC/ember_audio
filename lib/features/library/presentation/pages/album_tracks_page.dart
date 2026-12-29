@@ -1318,7 +1318,7 @@ class _AlbumTrackTileItemState extends State<_AlbumTrackTileItem> {
                                     const ['**'],
                                     value: Theme.of(
                                       context,
-                                    ).colorScheme.onPrimaryContainer,
+                                    ).colorScheme.onSurface,
                                   ),
                                   ValueDelegate.strokeColor(
                                     const ['**'],

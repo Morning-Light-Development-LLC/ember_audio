@@ -65,7 +65,7 @@ abstract final class AppConstants {
 
   /// Direct URL to the project license file in the repository.
   static const String licenseUrl =
-      'https://github.com/Morning-Light-Development-LLC/ember_audio/blob/main/LICENSE.md';
+      'https://github.com/Morning-Light-Development-LLC/ember_audio/blob/master/LICENSE.md';
 
   /// Official privacy policy URL.
   static const String privacyPolicyUrl = 'https://emberaudio.io';

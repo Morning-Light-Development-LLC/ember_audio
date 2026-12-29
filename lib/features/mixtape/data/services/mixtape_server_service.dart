@@ -1602,7 +1602,7 @@ class MixtapeServerService {
 
   <footer class="agpl-footer" role="contentinfo">
     Ember Audio &middot; Free software licensed under
-    <a href="https://github.com/Morning-Light-Development-LLC/ember_audio/blob/main/LICENSE.md" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0</a>
+    <a href="https://github.com/Morning-Light-Development-LLC/ember_audio/blob/master/LICENSE.md" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0</a>
     &middot;
     <a href="https://github.com/Morning-Light-Development-LLC/ember_audio" target="_blank" rel="noopener noreferrer">Source Code</a>
   </footer>
