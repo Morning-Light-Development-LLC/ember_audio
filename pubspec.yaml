@@ -2,7 +2,7 @@ name: ember_audio
 description: Offline-first music player with CarPlay, Android Auto, widgets, and remote servers.
 repository: https://github.com/Morning-Light-Development-LLC/ember_audio
 publish_to: 'none'
-version: 0.23.0+27
+version: 0.24.0+28
 
 environment:
   sdk: ^3.11.1
