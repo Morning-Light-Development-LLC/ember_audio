@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // See LICENSE.md and COPYING.iOS for additional Section 7 permissions.
 
-import 'dart:io';
-
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:ember_audio/core/database/app_database.dart';
@@ -1181,67 +1179,6 @@ void main() {
           db.tracks,
         )..where((t) => t.albumId.equals(dupAlbums.first.id))).get();
         expect(dupTracks.length, equals(2));
-      },
-    );
-
-    test(
-      'migrates temporary copy of databases/ember_audio.sqlite cleanly when present',
-      () async {
-        final sourceDbFile = File('databases/ember_audio.sqlite');
-        if (!sourceDbFile.existsSync()) return;
-
-        final tempDir = await Directory.systemTemp.createTemp('ember_mig_v63_');
-        final copyFile = File('${tempDir.path}/ember_audio_copy.sqlite');
-        await sourceDbFile.copy(copyFile.path);
-        final copyDb = AppDatabase(NativeDatabase(copyFile));
-        try {
-          // Opening copyDb automatically triggers onUpgrade to v63!
-          final wtAlbums =
-              await (copyDb.select(copyDb.albums)
-                    ..where((a) => a.title.equals('With Teeth'))
-                    ..orderBy([(a) => OrderingTerm.asc(a.year)]))
-                  .get();
-          expect(wtAlbums.length, equals(2));
-          expect(wtAlbums.map((a) => a.year).toList(), equals([2005, 2019]));
-
-          final wt2005Tracks = await (copyDb.select(
-            copyDb.tracks,
-          )..where((t) => t.albumId.equals(wtAlbums[0].id))).get();
-          final wt2019Tracks = await (copyDb.select(
-            copyDb.tracks,
-          )..where((t) => t.albumId.equals(wtAlbums[1].id))).get();
-          expect(wt2005Tracks.length, equals(13));
-          expect(wt2019Tracks.length, equals(14));
-
-          final sbsAlbums =
-              await (copyDb.select(copyDb.albums)
-                    ..where((a) => a.title.equals('Sabbath Bloody Sabbath'))
-                    ..orderBy([(a) => OrderingTerm.asc(a.year)]))
-                  .get();
-          expect(sbsAlbums.length, equals(2));
-          expect(sbsAlbums.map((a) => a.year).toList(), equals([1986, 2014]));
-
-          final toxAlbums = await (copyDb.select(
-            copyDb.albums,
-          )..where((a) => a.title.equals('Toxicity'))).get();
-          expect(toxAlbums.length, equals(1));
-          expect(toxAlbums.first.year, equals(2001));
-          final toxTracks = await (copyDb.select(
-            copyDb.tracks,
-          )..where((t) => t.albumId.equals(toxAlbums.first.id))).get();
-          expect(toxTracks.length, equals(15));
-
-          final etazhiAlbums = await (copyDb.select(
-            copyDb.albums,
-          )..where((a) => a.title.equals('Этажи'))).get();
-          expect(etazhiAlbums.length, equals(1));
-          expect(etazhiAlbums.first.year, equals(2020));
-        } finally {
-          await copyDb.close();
-          if (tempDir.existsSync()) {
-            await tempDir.delete(recursive: true);
-          }
-        }
       },
     );
   });

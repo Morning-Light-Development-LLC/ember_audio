@@ -417,6 +417,7 @@ class MixtapeBloc extends Bloc<MixtapeEvent, MixtapeState> {
 
     // 3. Listen to incoming authenticated guest actions on the host
     _inboundSub = server.inboundMessages.listen((inbound) async {
+      if (isClosed || _playerBloc.isClosed) return;
       final session = server.currentSession;
       if (session == null) return;
       final message = inbound.message;
@@ -431,6 +432,7 @@ class MixtapeBloc extends Bloc<MixtapeEvent, MixtapeState> {
           final sender = _resolveVerifiedGuest(session, inbound, queuedBy.id);
           if (sender == null) return;
           await MixtapeSettingsService.shared.ensureInitialized();
+          if (isClosed || _playerBloc.isClosed || _inboundSub == null) return;
           final maxQueueLen =
               MixtapeSettingsService.shared.settings.maxQueueLength;
           if (session.queue.length >= maxQueueLen) return;
@@ -438,7 +440,9 @@ class MixtapeBloc extends Bloc<MixtapeEvent, MixtapeState> {
 
           // Fetch local track for host playback and authoritative metadata
           await MixtapeVisibilityService.shared.ensureInitialized();
+          if (isClosed || _playerBloc.isClosed || _inboundSub == null) return;
           final trackResult = await _libraryRepository.getTrackById(trackId);
+          if (isClosed || _playerBloc.isClosed || _inboundSub == null) return;
           final track = trackResult.dataOrNull;
           if (track == null ||
               track.isCorrupted ||
@@ -447,8 +451,11 @@ class MixtapeBloc extends Bloc<MixtapeEvent, MixtapeState> {
             return;
           }
 
-          final activeSession = server.currentSession ?? session;
-          if (activeSession.queue.length >= maxQueueLen) return;
+          final activeSession = server.currentSession;
+          if (activeSession == null ||
+              activeSession.queue.length >= maxQueueLen) {
+            return;
+          }
           final artworkUrl = _trackArtworkUrl(activeSession, track.id);
 
           if (activeSession.isCloud) {

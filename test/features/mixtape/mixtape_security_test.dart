@@ -16,6 +16,8 @@ import 'package:ember_audio/features/mixtape/data/repositories/mixtape_repositor
 import 'package:ember_audio/features/mixtape/data/services/mixtape_client_service.dart';
 import 'package:ember_audio/features/mixtape/data/services/mixtape_discovery_service.dart';
 import 'package:ember_audio/features/mixtape/data/services/mixtape_server_service.dart';
+import 'package:ember_audio/features/mixtape/data/services/mixtape_settings_service.dart';
+import 'package:ember_audio/features/mixtape/data/services/mixtape_visibility_service.dart';
 import 'package:ember_audio/features/mixtape/domain/entities/mixtape_message.dart';
 import 'package:ember_audio/features/mixtape/domain/entities/mixtape_participant.dart';
 import 'package:ember_audio/features/mixtape/domain/entities/mixtape_permissions.dart';
@@ -138,7 +140,20 @@ void main() {
       queueController.add(List<Track>.unmodifiable(liveQueue));
     }
 
+    Future<MixtapeState> waitForState(
+      bool Function(MixtapeState state) predicate, {
+      Duration timeout = const Duration(seconds: 5),
+    }) async {
+      if (predicate(mixtapeBloc.state)) return mixtapeBloc.state;
+      return mixtapeBloc.stream.firstWhere(predicate).timeout(timeout);
+    }
+
     setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      MixtapeSettingsService.shared.setPreferencesForTesting(prefs);
+      MixtapeVisibilityService.shared.setPreferencesForTesting(prefs);
+
       playerRepository = _MockPlayerRepository();
       settingsRepository = _MockSettingsRepository();
       libraryRepository = _MockLibraryRepository();
@@ -316,7 +331,7 @@ void main() {
 
       port = await findFreePort();
       mixtapeBloc.add(MixtapeHostRequested(nickname: 'Host', port: port));
-      await pumpEventQueue(times: 20);
+      await waitForState((s) => s.session != null);
 
       roomPin = mixtapeBloc.state.session!.roomPin;
       hostId = mixtapeBloc.state.session!.hostParticipant.id;
@@ -326,6 +341,8 @@ void main() {
       await mixtapeBloc.close();
       await playerBloc.close();
       mixtapeRepository.dispose();
+      MixtapeSettingsService.shared.resetForTesting();
+      await MixtapeVisibilityService.shared.resetForTesting();
       await currentTrackController.close();
       await playingController.close();
       await positionController.close();
@@ -537,7 +554,12 @@ void main() {
             roomPin: roomPin,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        await waitForState(
+          (s) =>
+              s.session != null &&
+              s.session!.participants.any((p) => p.id == 'guest_a') &&
+              s.session!.participants.any((p) => p.id == 'guest_b'),
+        );
 
         // Server forced isHost: false on Guest B
         final registeredB = mixtapeBloc.state.session!.participants.firstWhere(
@@ -560,7 +582,7 @@ void main() {
             ),
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        await waitForState((s) => (s.session?.queue.length ?? 0) == 1);
 
         expect(mixtapeBloc.state.session!.queue, hasLength(1));
         final queued = mixtapeBloc.state.session!.queue.first;
@@ -576,14 +598,6 @@ void main() {
             isLocked: true,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
-        expect(
-          mixtapeBloc.state.session!.participants
-              .firstWhere((p) => p.id == 'guest_a')
-              .isNameLocked,
-          isFalse,
-        );
-
         // Guest B tries to rename Alice by spoofing hostId as requesterId -> must only rename Bob, never Alice
         wsB.add(
           MixtapeParticipantRenameMessage(
@@ -592,7 +606,21 @@ void main() {
             requesterId: hostId,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        // Waiting for Bob's self-rename guarantees both FIFO frames on wsB were processed.
+        await waitForState(
+          (s) =>
+              s.session?.participants
+                  .where((p) => p.id == 'guest_b')
+                  .firstOrNull
+                  ?.nickname ==
+              'Pwned',
+        );
+        expect(
+          mixtapeBloc.state.session!.participants
+              .firstWhere((p) => p.id == 'guest_a')
+              .isNameLocked,
+          isFalse,
+        );
         expect(
           mixtapeBloc.state.session!.participants
               .firstWhere((p) => p.id == 'guest_a')
@@ -607,8 +635,6 @@ void main() {
             requesterId: 'guest_a',
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
-        expect(mixtapeBloc.state.session!.queue, hasLength(1));
 
         // Guest B tries to vote twice using fabricated participantIds -> only 1 vote under guest_b counted
         wsB.add(
@@ -625,7 +651,14 @@ void main() {
             isUpvote: true,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        await waitForState(
+          (s) =>
+              (s.session?.queue.isNotEmpty ?? false) &&
+              s.session!.queue.first.voteCount == 1,
+        );
+        // Allow the second duplicate vote frame on wsB to settle before asserting.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(mixtapeBloc.state.session!.queue, hasLength(1));
         expect(mixtapeBloc.state.session!.queue.first.voteCount, equals(1));
         expect(
           mixtapeBloc.state.session!.queue.first.voterIds,
@@ -634,6 +667,60 @@ void main() {
 
         await wsA.close();
         await wsB.close();
+      },
+    );
+
+    test(
+      'ignores in-flight guest queue_add completion if MixtapeBloc and PlayerBloc close before DB lookup resolves',
+      () async {
+        final lookupStarted = Completer<void>();
+        final lookupCompleter = Completer<Result<Track>>();
+        when(() => libraryRepository.getTrackById(trackDb.id)).thenAnswer((_) {
+          if (!lookupStarted.isCompleted) lookupStarted.complete();
+          return lookupCompleter.future;
+        });
+
+        final ws = await WebSocket.connect('ws://127.0.0.1:$port/ws');
+        ws.listen((_) {});
+        final guest = MixtapeParticipant(
+          id: 'guest_inflight',
+          nickname: 'Inflight',
+          avatarColor: 0xFF112233,
+        );
+        ws.add(
+          MixtapeHandshakeMessage(
+            participant: guest,
+            roomPin: roomPin,
+          ).encode(),
+        );
+        await waitForState(
+          (s) =>
+              s.session?.participants.any((p) => p.id == 'guest_inflight') ??
+              false,
+        );
+
+        ws.add(
+          MixtapeQueueAddMessage(
+            trackId: trackDb.id,
+            title: trackDb.title,
+            artist: trackDb.artist,
+            album: trackDb.album,
+            durationMs: trackDb.durationMs,
+            queuedBy: guest,
+          ).encode(),
+        );
+
+        // Wait until the host bridge invokes getTrackById and suspends on it.
+        await lookupStarted.future.timeout(const Duration(seconds: 5));
+
+        // Close both BLoCs while the inbound async callback is still in flight.
+        await mixtapeBloc.close();
+        await playerBloc.close();
+
+        // Completing the lookup must not throw "Cannot add new events after calling close".
+        lookupCompleter.complete(Success(trackDb));
+        await pumpEventQueue(times: 20);
+        await ws.close();
       },
     );
 
@@ -731,7 +818,9 @@ void main() {
             ),
           ),
         );
-        await pumpEventQueue(times: 10);
+        await waitForState(
+          (s) => s.session?.permissions.guestsCanReorderQueue == false,
+        );
 
         final ws = await WebSocket.connect('ws://127.0.0.1:$port/ws');
         ws.listen((_) {});
@@ -746,7 +835,11 @@ void main() {
             roomPin: roomPin,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        await waitForState(
+          (s) =>
+              s.session?.participants.any((p) => p.id == 'guest_order') ??
+              false,
+        );
 
         // Queue trackDb first
         ws.add(
@@ -759,7 +852,7 @@ void main() {
             queuedBy: guest,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        await waitForState((s) => (s.session?.queue.length ?? 0) == 1);
 
         // Try to jump ahead with playNext: true while reordering is disabled
         ws.add(
@@ -773,7 +866,7 @@ void main() {
             playNext: true,
           ).encode(),
         );
-        await pumpEventQueue(times: 20);
+        await waitForState((s) => (s.session?.queue.length ?? 0) == 2);
 
         // Must be appended at the end, NOT inserted ahead of trackDb
         expect(
